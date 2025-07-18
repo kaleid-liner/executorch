@@ -536,3 +536,11 @@ class OpTMANFinalize:
     param_group_size: str = "group_size"
     param_bits: str = "bits"
     param_symmetric: str = "symmetric"
+
+
+@dataclass(init=False, frozen=True)
+class OpTMANLUTDequant:
+    op_name: str = "TMANLUTDequant"
+    param_group_size: str = "group_size"
+    param_bits: str = "bits"
+    param_symmetric: str = "symmetric"

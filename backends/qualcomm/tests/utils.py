@@ -249,6 +249,7 @@ class TestQNN(unittest.TestCase):
         input_encodings: Tuple = (),
         output_encodings: Tuple = (),
         check_io_shape: bool = False,
+        dataframe_callback: Optional[Callable] = None,
     ):
         with tempfile.TemporaryDirectory() as tmp_dir:
             (
@@ -297,9 +298,12 @@ class TestQNN(unittest.TestCase):
                     source_time_scale=TimeScale.CYCLES,
                     target_time_scale=TimeScale.CYCLES,
                 )
-                self.assertTrue(
-                    len(inspector.to_dataframe().index) == expected_profile_events
-                )
+                if dataframe_callback is not None:
+                    dataframe_callback(inspector.to_dataframe())
+                if expected_profile_events != -1:
+                    self.assertTrue(
+                        len(inspector.to_dataframe().index) == expected_profile_events
+                    )
 
             def validate_intermediate_tensor():
                 inspector = Inspector(
@@ -389,7 +393,7 @@ class TestQNN(unittest.TestCase):
                 self._assert_outputs_equal(outputs, ref_outputs)
 
                 # Verify the etdump
-                if expected_profile_events != -1:
+                if expected_profile_events != -1 or dataframe_callback is not None:
                     validate_profile()
 
                 if expected_intermediate_events != -1:
@@ -419,11 +423,16 @@ class TestQNN(unittest.TestCase):
                     ),
                 )
                 adb.push(inputs=[processed_inputs], input_list=input_list)
-                adb.execute(method_index=method_index)
+                adb.execute(
+                    method_index=method_index,
+                    extra_runner_args=
+                        ["--warm_up", "10", "--iteration", "100"]
+                        if self.enable_profile else None
+                )
                 adb.pull(output_path=tmp_dir, callback=post_process)
                 self._assert_outputs_equal(outputs, ref_outputs)
 
-                if expected_profile_events != -1:
+                if expected_profile_events != -1 or dataframe_callback is not None:
                     adb.pull_etdump(etdump_path, callback=validate_profile)
 
                 if expected_intermediate_events != -1:
@@ -445,6 +454,7 @@ class TestQNN(unittest.TestCase):
         skip_node_id_set: set = None,
         skip_node_op_set: set = None,
         dynamic_shapes: Dict = None,
+        dataframe_callback: Optional[Callable] = None,
     ):
         delegated_program = to_edge_transform_and_lower_to_qnn(
             module,
@@ -499,6 +509,7 @@ class TestQNN(unittest.TestCase):
                 etrecord_path,
                 expected_profile_events,
                 expected_intermediate_events,
+                dataframe_callback=dataframe_callback,
             )
 
     def get_qdq_module(

@@ -165,8 +165,10 @@ class SimpleADB:
             for file_name in files:
                 self._adb(["push", file_name, self.workspace])
 
-    def execute(self, custom_runner_cmd=None, method_index=0):
+    def execute(self, custom_runner_cmd=None, method_index=0, extra_runner_args=None):
         self._adb(["shell", f"mkdir -p {self.output_folder}"])
+        if extra_runner_args is None:
+            extra_runner_args = []
         # run the delegation
         if custom_runner_cmd is None:
             qnn_executor_runner_args = (
@@ -184,6 +186,7 @@ class SimpleADB:
                             else ""
                         ),
                         f"--method_index {method_index}",
+                        *extra_runner_args,
                     ]
                 )
                 + self.extra_cmds

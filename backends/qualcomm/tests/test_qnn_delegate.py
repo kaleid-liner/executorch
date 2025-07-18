@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import re
 from multiprocessing.connection import Listener
 from pathlib import Path
 
@@ -89,6 +90,8 @@ from executorch.examples.models.torchvision_vit.model import TorchVisionViTModel
 from executorch.examples.models.wav2letter import Wav2LetterModel
 from executorch.exir import to_edge
 from executorch.exir.backend.backend_api import disable_validation
+
+import pandas as pd
 
 
 class TestQNNFloatingPointOperator(TestQNN):
@@ -4703,6 +4706,138 @@ class TestExampleScript(TestQNN):
             self.assertTrue(
                 Path("{0}/{1}.pte".format(tmp_dir, self.model_name)).exists()
             )
+
+
+class TestQNNOpPerf(TestQNN):
+    # TODO: refactor to support different backends
+    def setUp(self):
+        TestQNN.atol = 1e-1
+        TestQNN.rtol = 1
+        backend_options = generate_htp_compiler_spec(use_fp16=False)
+        TestQNN.compiler_specs = generate_qnn_executorch_compiler_spec(
+            soc_model=self.chipset_table[TestQNN.model],
+            backend_options=backend_options,
+            debug=False,
+            saver=False,
+            online_prepare=TestQNN.online_prepare,
+            dump_intermediate_outputs=TestQNN.dump_intermediate_outputs,
+            profile=TestQNN.enable_profile,
+            optrace=True,
+            shared_buffer=TestQNN.shared_buffer,
+        )
+
+    def dataframe_callback(self, dataframe: pd.DataFrame):
+        import re
+        
+        filtered_df = dataframe[
+            dataframe["event_name"].str.contains("tman|convolution", case=False, na=False)
+        ]
+
+        # row with event name 'Accelerator (execute excluding wait) time (us)'
+        delegate_time = dataframe[
+            dataframe["event_name"] == "Accelerator (execute excluding wait) time (us)"
+        ].iloc[0]["p10 (cycles)"]
+
+        grouped_data = {}
+        
+        for _, row in filtered_df.iterrows():
+            event_name = row["event_name"]
+            p10_cycles = row["p10 (cycles)"]
+            
+            match = re.match(r"^(.+_default(?:_\d+)?)([^:]*):.+$", event_name)
+            if match:
+                prefix = match.group(1)  # e.g., "tman_bitnet_linear_default_2"
+                operation = match.group(2).lstrip("_")  # e.g., "_input_convert"
+                
+                if prefix not in grouped_data:
+                    grouped_data[prefix] = {}
+                
+                grouped_data[prefix][operation] = p10_cycles
+
+        # remove the first and last item of grouped_data
+        cout_cin_data = dict(list(grouped_data.items())[1:-1:2])
+        cin_cout_data = dict(list(grouped_data.items())[2:-1:2])
+
+        # Merge same operation across different prefixes and take the average
+        merged_data = {}
+        for prefix, operations in cin_cout_data.items():
+            for operation, cycles in operations.items():
+                merged_data.setdefault(operation, []).append(cycles)
+        cin_cout_averaged_data = {op: sum(cycles) / len(cycles) for op, cycles in merged_data.items()}
+
+        merged_data = {}
+        for prefix, operations in cout_cin_data.items():
+            for operation, cycles in operations.items():
+                merged_data.setdefault(operation, []).append(cycles)
+        cout_cin_averaged_data = {op: sum(cycles) / len(cycles) for op, cycles in merged_data.items()}
+
+        # {op: (cin_cout_avg, cout_cin_avg)}
+        self._df_data = {
+            op: (cin_cout_averaged_data[op], cout_cin_averaged_data[op])
+            for op in cin_cout_averaged_data
+        }
+        self._df_data["delegate"] = delegate_time
+
+
+    def _test_perf_linear(self, seq_len, cin, cout, linear_cls, n_repeat=8, quant_dtype=QuantDtype.use_16a4w):
+        sample_input = (torch.randn(1, seq_len, cin),)
+        module = linear_cls(cin, cout, n_repeat)  # noqa: F405
+        module = self.get_qdq_module(module, sample_input, quant_dtype=quant_dtype, block_size_map={"conv2d": (1, 128, 1, 1)} if quant_dtype == QuantDtype.use_16a4w_block else None)
+        self.lower_module_and_test_output(
+            module,
+            sample_input,
+            expected_partitions=1,
+            expected_profile_events=-1,
+            dataframe_callback=self.dataframe_callback,
+        )
+
+    def test_perf_compare_linear(self):
+        shapes = [
+            # Llama3-8B
+            (1, 4096, 14336),
+            (1, 4096, 4096),
+            # BitNet-2B
+            (1, 2560, 6912),
+            (1, 2560, 2560),
+            # Qwen3-8B
+            (1, 4096, 12288),
+            (1, 4096, 4096),
+        ]
+        results = defaultdict(dict)
+        tman_linear_name = "TMANOpPackage::Linear"
+        tman_bit_linear_name = "TMANOpPackage::BitLinear"
+        linear_name = "qti.aisw::Conv2d"
+        linear_block_name = "qti.aisw::Conv2d_block"
+        n_repeat = 8
+        for seq_len, cin, cout in shapes:
+            # self._test_perf_linear(seq_len, cin, cout, TMANLinearPerfModel, n_repeat=n_repeat)  # noqa: F405
+            # results[seq_len, cin, cout][tman_linear_name] = self._df_data
+            self._test_perf_linear(seq_len, cin, cout, LinearPerfModel, n_repeat=n_repeat)  # noqa: F405
+            results[seq_len, cin, cout][linear_name] = self._df_data
+            self._test_perf_linear(seq_len, cin, cout, TMANBitLinearPerfModel, n_repeat=n_repeat)  # noqa: F405
+            results[seq_len, cin, cout][tman_bit_linear_name] = self._df_data
+            # self._test_perf_linear(seq_len, cin, cout, LinearPerfModel, n_repeat=n_repeat, quant_dtype=QuantDtype.use_16a4w_block)  # noqa: F405
+            # results[seq_len, cin, cout][linear_block_name] = self._df_data
+
+        rows = []
+        for (seq_len, cin, cout), datas in results.items():
+            # Aggregate average cycles for cin_cout and cout_cin across all ops
+            for op, data in datas.items():
+                delegate_time = data.pop("delegate", 0) / n_repeat * 2
+                cin_cycles = sum(cycles[0] for cycles in data.values())
+                cout_cycles = sum(cycles[1] for cycles in data.values())
+                cin_time = cin_cycles / (cin_cycles + cout_cycles) * delegate_time * (data[""][0] / cin_cycles)
+                cout_time = cout_cycles / (cin_cycles + cout_cycles) * delegate_time * (data[""][1] / cout_cycles)
+                data["avg (us)"] = (cin_time, cout_time)
+                rows.append({
+                    "shape": f"({seq_len}, {cin}, {cout})",
+                    "op": op,
+                    **data,
+                })
+
+        # Generate a DataFrame from results
+        df = pd.DataFrame.from_dict(rows)
+        df.to_csv(os.path.join(self.artifact_dir, "op_perf.csv"), index=False)
 
 
 def setup_environment():

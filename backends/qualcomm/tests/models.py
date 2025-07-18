@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import torch
+from functools import partial
 
 
 # module with related operator only
@@ -1616,3 +1617,88 @@ class ZeroDimTensor(torch.nn.Module):
         input1 = torch.zeros(1)
         selected_element = torch.select(input1, 0, 0)
         return torch.add(x, selected_element)
+
+
+class LinearPerfModel(torch.nn.Module):
+    def __init__(self, cin, cout, n_repeat):
+        super().__init__()
+        modules = []
+        for _ in range(n_repeat // 2):
+            modules.extend([
+                torch.nn.Conv2d(cin, cout, 1, bias=False),
+                torch.nn.Conv2d(cout, cin, 1, bias=False),
+            ])
+        if n_repeat % 2 == 1:
+            modules.append(torch.nn.Conv2d(cin, cout, 1, bias=False))
+        self.model = torch.nn.Sequential(*modules)
+
+        # self.reset_parameters()
+
+    def reset_parameters(self):
+        """Reset parameters of the model."""
+        for layer in self.model:
+            if isinstance(layer, torch.nn.Conv2d):
+                layer.weight.data.zero_()
+                if layer.bias is not None:
+                    layer.bias.data.zero_()
+
+    def forward(self, x):
+        _, seq_len, dim = x.shape
+        x = x.reshape(1, seq_len, 1, dim).transpose(1, 3)
+        return self.model(x)
+
+
+class TMANBitLinearPerfModel(torch.nn.Module):
+    def __init__(self, cin, cout, n_repeat):
+        from executorch.backends.qualcomm.utils.utils import BitLinear
+
+        super().__init__()
+        modules = []
+        for _ in range(n_repeat // 2):
+            modules.extend([
+                BitLinear(cin, cout, bias=False),
+                BitLinear(cout, cin, bias=False),
+                torch.nn.RMSNorm(cin, eps=1e-6),
+            ])
+        if n_repeat % 2 == 1:
+            modules.append(BitLinear(cin, cout, bias=False))
+        self.model = torch.nn.Sequential(*modules)
+
+    def forward(self, x):
+        return self.model(x)
+
+
+class TMANLinearPerfModel(torch.nn.Module):
+    def __init__(self, cin, cout, n_repeat, bits=2, group_size=64, sym=False):
+        from executorch.backends.qualcomm.utils.utils import (
+            convert_linear_to_qlinear,
+            convert_qlinear_to_tman_linear,
+        )
+        from gptqmodel.nn_modules.qlinear.torch import TorchQuantLinear
+
+        qlinear_cls = partial(
+            TorchQuantLinear,
+            bits=bits,
+            group_size=group_size,
+            sym=sym,
+            desc_act=False,
+            bias=False,
+        )
+
+        super().__init__()
+        modules = []
+        for _ in range(n_repeat // 2):
+            modules.extend([
+                torch.nn.Linear(cin, cout, bias=False),
+                torch.nn.Linear(cout, cin, bias=False),
+            ])
+        if n_repeat % 2 == 1:
+            modules.append(torch.nn.Linear(cin, cout, bias=False))
+        self.layers = torch.nn.ModuleList(modules)
+        convert_linear_to_qlinear(self.layers, qlinear_cls)
+        convert_qlinear_to_tman_linear(self.layers)
+
+    def forward(self, x):
+        for module in self.layers:
+            x = module(x)
+        return x

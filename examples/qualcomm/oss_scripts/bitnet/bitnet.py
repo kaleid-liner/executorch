@@ -395,12 +395,15 @@ class SingleLlama:
         self.has_quant_io = True
         fx_graph_module = None
 
+        if os.getenv('QNN_USE_GENERATED_EP') == '1':
+            return
+
         with torch.no_grad():
             fx_graph_module = torch.export.export(
                 self.llama_graph_module, self.inputs, strict=True
             ).module()
 
-            if QuantDtype == QuantDtype.use_16a4w_block:
+            if quant_dtype == QuantDtype.use_16a4w_block:
                 conv_nodes = [
                     n for n in fx_graph_module.graph.nodes if "conv" in n.name
                 ]
@@ -649,6 +652,7 @@ def compile(args, pte_filename, tokenizer):
             soc_model=get_soc_to_chipset_map()[args.model],
             num_sharding=args.num_sharding,
             shared_buffer=args.shared_buffer,
+            verbose=args.verbose,
         )
         quant_attrs = llama_instance_list[0].get_quant_attrs()
     elif args.model_mode == "hybrid":

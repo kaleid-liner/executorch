@@ -750,3 +750,20 @@ hvx_bit_serial(int32_t GemmM, int32_t GemmN, const CType *c, XType *y)
 
   return 0;
 }
+
+// For BitNet
+template <typename DqType = uint8_t,
+          int DqBitWidth = 8,
+          int GroupSize = 128,
+          bool ZeroPoint = false,
+          int Bits = 2,
+          int g = 4,
+          bool WeightsInVTCM = false>
+inline typename std::enable_if_t<std::is_same<DqType, uint8_t>::value && GroupSize == 0, int>
+hvx_lut_dq(int32_t GemmM, int32_t GemmK, const uint8_t *w, DqType *w_dq)
+{
+  static_assert(WeightsInVTCM, "Only WeightsInVTCM=true is supported for DQGEMM at the moment");
+  static_assert(Bits == 2, "Only Bits=2 is supported for DQGEMM at the moment");
+
+  return 0;
+}

@@ -192,7 +192,7 @@ def convert_qlinear_to_linear(module: torch.nn.Module):
                     raise RuntimeError("Only GPTQ TorchQuantLinear backend is supported")
                 target_attr.post_init()
                 new_attr = torch.nn.Linear(target_attr.in_features, target_attr.out_features)
-                new_attr.weight = torch.nn.Parameter(target_attr.dequantize_weight().T.detach().to("cpu", torch.float16))
+                new_attr.weight = torch.nn.Parameter(target_attr.dequantize_weight().T.detach().to("cpu", target_attr.scales.dtype))
                 new_attr.bias = torch.nn.Parameter(target_attr.bias) if target_attr.bias is not None else None
                 setattr(module, attr_str, new_attr)
 
@@ -237,7 +237,12 @@ class TMANLinear(torch.nn.Module):
         self.symmetric = symmetric
 
     def forward(self, x):
-        return tman_linear(
+        bsz, seq_len, _ = x.size()
+        if seq_len > 1:
+            # Use TMAN.LUTDequant + QNN.Conv2d
+            # QNN: NHWC
+            x = torch.reshape(x, (bsz, seq_len, 1, self.in_features))
+        x = tman_linear(
             x,
             self.qweight,
             self.scales,
@@ -250,6 +255,9 @@ class TMANLinear(torch.nn.Module):
             self.symmetric,
             self.gptq_v2,
         )
+        if seq_len > 1:
+            x = x.reshape(bsz, seq_len, self.out_features)
+        return x
 
     def extra_repr(self):
         s = (
@@ -285,16 +293,17 @@ def convert_qlinear_to_tman_linear(module: torch.nn.Module):
 
 # https://github.com/huggingface/transformers/pull/37742
 class BitLinear(torch.nn.Module):
+    VALUES_PER_ITEM = 4
+
     def __init__(self, in_features: int, out_features: int, bias: bool, device=None, dtype=None):
         super().__init__()
         self.dtype = dtype
         self.in_features = in_features
         self.out_features = out_features
-        VALUES_PER_ITEM = 4
         self.register_buffer(
             "weight",
             torch.zeros(
-                (out_features // VALUES_PER_ITEM, in_features),
+                (out_features // self.VALUES_PER_ITEM, in_features),
                 dtype=torch.uint8,
                 device=device,
             ),
@@ -312,8 +321,29 @@ class BitLinear(torch.nn.Module):
         else:
             self.bias = None
 
+        self.reset_parameters()
+
+    def reset_parameters(self):
+        # random init self.weight
+        weight = torch.randint(0, 2, (self.weight.shape[0] * self.VALUES_PER_ITEM, self.weight.shape[1]), dtype=torch.uint8)
+        # pack weight from 2 bits to 8 bits
+        packed = torch.zeros((self.weight.shape[0], self.weight.shape[1]), dtype=torch.uint8)
+        for i in range(self.weight.shape[0]):
+            packed[i] = (
+                weight[i * self.VALUES_PER_ITEM]
+                + (weight[i * self.VALUES_PER_ITEM + 1] << 2)
+                + (weight[i * self.VALUES_PER_ITEM + 2] << 4)
+                + (weight[i * self.VALUES_PER_ITEM + 3] << 6)
+            )
+        self.weight.copy_(packed)
+
     def forward(self, input):
+        bsz, seq_len, _ = input.size()
+        if seq_len > 1:
+            input = torch.reshape(input, (bsz, seq_len, 1, self.in_features))
         y = tman_bitnet_linear(input, self.weight, self.weight_scale)
+        if seq_len > 1:
+            y = y.reshape(bsz, seq_len, self.out_features)
         if self.bias is not None:
             y += self.bias.view(1, -1).expand_as(y)
         return y
@@ -569,18 +599,29 @@ def to_edge_transform_and_lower_to_qnn(
     Returns:
         EdgeProgramManager: The manager for the edge program after transformation and lowering.
     """
-    ep = torch.export.export(module, inputs, dynamic_shapes=dynamic_shapes, strict=True)
-    # This transformation is primarily intended for the LiftConstantScalarOperands pass
-    # to avoid creating temporary tensors in the operation builder.
-    # However, this pass will create a get_attr node, which should be converted
-    # into a lifted tensor constant by the lift_constant_tensor_pass.
-    # If placed in the to_edge_transform_passes, it will be executed
-    # after the lift_constant_tensor_pass, causing the operation builder
-    # to fail to correctly retrieve the parameter by the get_parameter.
-    ep = QnnPassManager().transform_for_export_pipeline(ep)
-    transform_passes = QnnPassManager().get_to_edge_transform_passes(
-        ep, passes_job=passes_job, dep_table=dep_table
-    )
+    import os
+    if (ep_path := os.getenv('QNN_TMP_EP_PATH')) is not None:
+        ep_path = os.path.join(os.getenv('QNN_TMP_EP_PATH'), "tmp.pt2")
+    if os.getenv('QNN_USE_GENERATED_EP') == '1':
+        ep = torch.export.load(ep_path)
+        transform_passes = QnnPassManager().get_to_edge_transform_passes(
+            ep, passes_job=passes_job, dep_table=dep_table
+        )
+    else:
+        ep = torch.export.export(module, inputs, dynamic_shapes=dynamic_shapes, strict=True)
+        # This transformation is primarily intended for the LiftConstantScalarOperands pass
+        # to avoid creating temporary tensors in the operation builder.
+        # However, this pass will create a get_attr node, which should be converted
+        # into a lifted tensor constant by the lift_constant_tensor_pass.
+        # If placed in the to_edge_transform_passes, it will be executed
+        # after the lift_constant_tensor_pass, causing the operation builder
+        # to fail to correctly retrieve the parameter by the get_parameter.
+        ep = QnnPassManager().transform_for_export_pipeline(ep)
+        transform_passes = QnnPassManager().get_to_edge_transform_passes(
+            ep, passes_job=passes_job, dep_table=dep_table
+        )
+        if ep_path is not None:
+            torch.export.save(ep, ep_path)
     qnn_partitioner = QnnPartitioner(
         compiler_specs,
         skip_node_id_set=skip_node_id_set,

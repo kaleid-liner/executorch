@@ -45,8 +45,8 @@ DEF_PACKAGE_OP((tmanfinalizeImpl<Tensor>), "TMANFinalize")
 // - implement custom TMANOpPackage::Add
 DEF_TENSOR_PROPERTIES(Op("TMANFinalize", "c", "group_size", "bits", "symmetric"),
                       Flat("*", "c"),
-                      MainMemory("*", "group_size", "bits", "symmetric"),
-                      Tcm("c"))
+                      MainMemory("group_size", "bits", "symmetric"),
+                      Tcm("*", "c"))
 
 DEF_PACKAGE_PARAM_ORDER("TMANFinalize",
                         "group_size",
