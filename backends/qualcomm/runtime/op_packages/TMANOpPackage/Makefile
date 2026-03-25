@@ -37,14 +37,19 @@ HEXAGON_SDK_ROOT_V69 := $(HEXAGON_SDK_ROOT)
 HEXAGON_SDK_ROOT_V73 := $(HEXAGON_SDK_ROOT)
 HEXAGON_SDK_ROOT_V75 := $(HEXAGON_SDK_ROOT)
 HEXAGON_SDK_ROOT_V79 := $(HEXAGON_SDK_ROOT)
+HEXAGON_SDK_ROOT_V81 := $(HEXAGON_SDK_ROOT)
 HEXAGON_SDK_ROOT_X86 := $(HEXAGON_SDK_ROOT)
-HEXAGON_TOOLS_VERSION_V68 := 8.4.09
-HEXAGON_TOOLS_VERSION_V69 := 8.5.03
-HEXAGON_TOOLS_VERSION_V73 := 8.6.02
-HEXAGON_TOOLS_VERSION_V75 := 8.8.06
-HEXAGON_TOOLS_VERSION_V79 := 8.8.06
-#Updated to point to latest sdk to match with libQnnHtp.so
-HEXAGON_TOOLS_VERSION_X86 := 8.8.06
+HEXAGON_TOOLS_VERSION ?= $(lastword $(sort $(notdir $(wildcard $(HEXAGON_SDK_ROOT)/tools/HEXAGON_Tools/*))))
+ifeq ($(HEXAGON_TOOLS_VERSION),)
+$(error "ERROR: Failed to detect Hexagon tools under $(HEXAGON_SDK_ROOT)/tools/HEXAGON_Tools")
+endif
+HEXAGON_TOOLS_VERSION_V68 ?= $(HEXAGON_TOOLS_VERSION)
+HEXAGON_TOOLS_VERSION_V69 ?= $(HEXAGON_TOOLS_VERSION)
+HEXAGON_TOOLS_VERSION_V73 ?= $(HEXAGON_TOOLS_VERSION)
+HEXAGON_TOOLS_VERSION_V75 ?= $(HEXAGON_TOOLS_VERSION)
+HEXAGON_TOOLS_VERSION_V79 ?= $(HEXAGON_TOOLS_VERSION)
+HEXAGON_TOOLS_VERSION_V81 ?= $(HEXAGON_TOOLS_VERSION)
+HEXAGON_TOOLS_VERSION_X86 ?= $(HEXAGON_TOOLS_VERSION)
 
 ifndef ANDROID_NDK_ROOT
 ifeq ($(MAKECMDGOALS),htp_aarch64)
@@ -66,7 +71,7 @@ OP_SRC_DIR := src/ops
 OP_INCLUDE_DIR := ./include
 OP_INCLUDES := $(wildcard $(OP_INCLUDE_DIR)/*.h) # user defined if any op specific headers are needed, add -I to common flags
 LIBRARY_NAME := libQnn$(PACKAGE_NAME).so
-SUPPORTED_TARGETS = x86_64-linux-clang hexagon-v68 hexagon-v69 hexagon-v73 hexagon-v75 hexagon-v79 aarch64-android
+SUPPORTED_TARGETS = x86_64-linux-clang hexagon-v68 hexagon-v69 hexagon-v73 hexagon-v75 hexagon-v79 hexagon-v81 aarch64-android
 
 
 COMMON_CXX_FLAGS = -std=c++17 -I$(QNN_INCLUDE) -I$(OP_INCLUDE_DIR) -fPIC -Wall -Wreorder -Wno-missing-braces -Wno-unused-function -Wno-unused-variable
@@ -86,6 +91,13 @@ endif
 ifeq ($(MAKECMDGOALS),htp_v79)
 ifeq ($(wildcard $(HEXAGON_SDK_ROOT_V79)),)
 $(error "ERROR: HEXAGON_SDK_ROOT_V79 is set incorrectly. Cannot retrieve $(HEXAGON_SDK_ROOT_V79)")
+endif
+endif
+
+#Check tools for hexagon_v81 are present.
+ifeq ($(MAKECMDGOALS),htp_v81)
+ifeq ($(wildcard $(HEXAGON_SDK_ROOT_V81)),)
+$(error "ERROR: HEXAGON_SDK_ROOT_V81 is set incorrectly. Cannot retrieve $(HEXAGON_SDK_ROOT_V81)")
 endif
 endif
 
@@ -138,6 +150,8 @@ OP_SOURCES_ASM_V75 += $(wildcard $(OP_SRC_DIR)/v75_asm/*.S)
 OP_OBJS_ASM_V75 += $(subst /v75_asm/,/,$(patsubst $(SRC_DIR)/%,%,$(patsubst %.S,%.o,$(OP_SOURCES_ASM_V75))))
 OP_SOURCES_ASM_V79 += $(wildcard $(OP_SRC_DIR)/v79_asm/*.S)
 OP_OBJS_ASM_V79 += $(subst /v79_asm/,/,$(patsubst $(SRC_DIR)/%,%,$(patsubst %.S,%.o,$(OP_SOURCES_ASM_V79))))
+OP_SOURCES_ASM_V81 += $(wildcard $(OP_SRC_DIR)/v81_asm/*.S)
+OP_OBJS_ASM_V81 += $(subst /v81_asm/,/,$(patsubst $(SRC_DIR)/%,%,$(patsubst %.S,%.o,$(OP_SOURCES_ASM_V81))))
 OP_SOURCES_ASM_ANDROID += $(wildcard $(OP_SRC_DIR)/android_asm/*.S)
 OP_OBJS_ASM_ANDROID += $(subst /android_asm/,/,$(patsubst $(SRC_DIR)/%,%,$(patsubst %.S,%.o,$(OP_SOURCES_ASM_ANDROID))))
 
@@ -163,12 +177,14 @@ HEXAGON_CXX_FLAGS_V69 := $(HEXAGON_CXX_FLAGS) -mv69 -I$(HEXAGON_SDK_ROOT_V69)/rt
 HEXAGON_CXX_FLAGS_V73 := $(HEXAGON_CXX_FLAGS) -mv73 -I$(HEXAGON_SDK_ROOT_V73)/rtos/qurt/computev73/include/qurt -I$(HEXAGON_SDK_ROOT_V73)/rtos/qurt/computev73/include/posix -I$(HEXAGON_SDK_ROOT_V73)/incs -I$(HEXAGON_SDK_ROOT_V73)/incs/stddef
 HEXAGON_CXX_FLAGS_V75 := $(HEXAGON_CXX_FLAGS) -mv75 -I$(HEXAGON_SDK_ROOT_V75)/rtos/qurt/computev75/include/qurt -I$(HEXAGON_SDK_ROOT_V75)/rtos/qurt/computev75/include/posix -I$(HEXAGON_SDK_ROOT_V75)/incs -I$(HEXAGON_SDK_ROOT_V75)/incs/stddef
 HEXAGON_CXX_FLAGS_V79 := $(HEXAGON_CXX_FLAGS) -mv79 -I$(HEXAGON_SDK_ROOT_V79)/rtos/qurt/computev79/include/qurt -I$(HEXAGON_SDK_ROOT_V79)/rtos/qurt/computev79/include/posix -I$(HEXAGON_SDK_ROOT_V79)/incs -I$(HEXAGON_SDK_ROOT_V79)/incs/stddef
+HEXAGON_CXX_FLAGS_V81 := $(HEXAGON_CXX_FLAGS) -mv81 -I$(HEXAGON_SDK_ROOT_V81)/rtos/qurt/computev81/include/qurt -I$(HEXAGON_SDK_ROOT_V81)/rtos/qurt/computev81/include/posix -I$(HEXAGON_SDK_ROOT_V81)/incs -I$(HEXAGON_SDK_ROOT_V81)/incs/stddef
 
 HEXAGON_CXX_V68 := $(HEXAGON_SDK_ROOT_V68)/tools/HEXAGON_Tools/$(HEXAGON_TOOLS_VERSION_V68)/Tools/bin/hexagon-clang++
 HEXAGON_CXX_V69 := $(HEXAGON_SDK_ROOT_V69)/tools/HEXAGON_Tools/$(HEXAGON_TOOLS_VERSION_V69)/Tools/bin/hexagon-clang++
 HEXAGON_CXX_V73 := $(HEXAGON_SDK_ROOT_V73)/tools/HEXAGON_Tools/$(HEXAGON_TOOLS_VERSION_V73)/Tools/bin/hexagon-clang++
 HEXAGON_CXX_V75 := $(HEXAGON_SDK_ROOT_V75)/tools/HEXAGON_Tools/$(HEXAGON_TOOLS_VERSION_V75)/Tools/bin/hexagon-clang++
 HEXAGON_CXX_V79 := $(HEXAGON_SDK_ROOT_V79)/tools/HEXAGON_Tools/$(HEXAGON_TOOLS_VERSION_V79)/Tools/bin/hexagon-clang++
+HEXAGON_CXX_V81 := $(HEXAGON_SDK_ROOT_V81)/tools/HEXAGON_Tools/$(HEXAGON_TOOLS_VERSION_V81)/Tools/bin/hexagon-clang++
 
 HEX_LDFLAGS =
 hexagon_objs =
@@ -195,6 +211,8 @@ htp_v75: HEXAGON_BUILD_V75
 
 htp_v79: HEXAGON_BUILD_V79
 
+htp_v81: HEXAGON_BUILD_V81
+
 htp_aarch64: AARCH64_BUILD
 
 AARCH64_BUILD: $(WORK)/aarch64-android/$(LIBRARY_NAME)
@@ -208,6 +226,8 @@ HEXAGON_BUILD_V73:  $(WORK)/hexagon-v73/$(LIBRARY_NAME)
 HEXAGON_BUILD_V75:  $(WORK)/hexagon-v75/$(LIBRARY_NAME)
 
 HEXAGON_BUILD_V79:  $(WORK)/hexagon-v79/$(LIBRARY_NAME)
+
+HEXAGON_BUILD_V81:  $(WORK)/hexagon-v81/$(LIBRARY_NAME)
 
 X86_BUILD: $(WORK)/x86_64-linux-clang/$(LIBRARY_NAME)
 
@@ -237,13 +257,16 @@ $(eval $(call build_objs,$(OP_OBJS),hexagon-v75))
 $(eval $(call build_objs,$(OP_OBJS_ASM_V75),hexagon-v75))
 $(eval $(call build_objs,$(OTHER_OBJS),hexagon-v79))
 $(eval $(call build_objs,$(OP_OBJS),hexagon-v79))
-$(eval $(call build_objs,$(OP_OBJS_ASM_V75),hexagon-v79))
+$(eval $(call build_objs,$(OP_OBJS_ASM_V79),hexagon-v79))
+$(eval $(call build_objs,$(OTHER_OBJS),hexagon-v81))
+$(eval $(call build_objs,$(OP_OBJS),hexagon-v81))
+$(eval $(call build_objs,$(OP_OBJS_ASM_V81),hexagon-v81))
 $(eval $(call build_objs,$(OTHER_OBJS),aarch64-android))
 $(eval $(call build_objs,$(OP_OBJS),aarch64-android))
 $(eval $(call build_objs,$(OP_OBJS_ASM_ANDROID),aarch64-android))
 
 # x86
-$(WORK)/x86_64-linux-clang $(WORK)/hexagon-v68 $(WORK)/hexagon-v69 $(WORK)/hexagon-v73 $(WORK)/hexagon-v75 $(WORK)/hexagon-v79 $(WORK)/aarch64-android:
+$(WORK)/x86_64-linux-clang $(WORK)/hexagon-v68 $(WORK)/hexagon-v69 $(WORK)/hexagon-v73 $(WORK)/hexagon-v75 $(WORK)/hexagon-v79 $(WORK)/hexagon-v81 $(WORK)/aarch64-android:
 	@mkdir -p $@/ops
 
 $(WORK)/x86_64-linux-clang/%.o: $(SRC_DIR)/%.cpp | $(WORK)/x86_64-linux-clang
@@ -322,6 +345,19 @@ $(WORK)/hexagon-v79/ops/%.o: $(OP_SRC_DIR)/v79_asm/%.S | $(WORK)/hexagon-v79
 
 $(WORK)/hexagon-v79/$(LIBRARY_NAME): $(hexagon-v79_objs) | $(HFILES)
 	$(HEXAGON_CXX_V79) -fPIC -std=c++17 -g -shared -o $@ $^ $(HEX_LDFLAGS)
+
+#v81
+$(WORK)/hexagon-v81/%.o: $(SRC_DIR)/%.cpp | $(WORK)/hexagon-v81
+	$(HEXAGON_CXX_V81) $(HEXAGON_CXX_FLAGS_V81) -DTHIS_PKG_NAME=$(PACKAGE_NAME) -MMD -c $< -o $@
+
+$(WORK)/hexagon-v81/ops/%.o: $(OP_SRC_DIR)/%.cpp | $(WORK)/hexagon-v81
+	$(HEXAGON_CXX_V81) $(HEXAGON_CXX_FLAGS_V81) -DTHIS_PKG_NAME=$(PACKAGE_NAME) -MMD -c $< -o $@
+
+$(WORK)/hexagon-v81/ops/%.o: $(OP_SRC_DIR)/v81_asm/%.S | $(WORK)/hexagon-v81
+	$(HEXAGON_CXX_V81) $(HEXAGON_CXX_FLAGS_V81) -DTHIS_PKG_NAME=$(PACKAGE_NAME) -MMD -c $< -o $@
+
+$(WORK)/hexagon-v81/$(LIBRARY_NAME): $(hexagon-v81_objs) | $(HFILES)
+	$(HEXAGON_CXX_V81) -fPIC -std=c++17 -g -shared -o $@ $^ $(HEX_LDFLAGS)
 
 # aarch64
 $(WORK)/aarch64-android/%.o: $(SRC_DIR)/%.cpp | $(WORK)/aarch64-android

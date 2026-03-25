@@ -49,6 +49,7 @@ You will need an Android smartphone with adb-connected running on one of below Q
  - SM8550 (Snapdragon 8 Gen 2)
  - SM8650 (Snapdragon 8 Gen 3)
  - SM8750 (Snapdragon 8 Elite)
+ - SM8850
  - SSG2115P
  - SSG2125P
  - SXR1230P
